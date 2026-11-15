@@ -1,18 +1,18 @@
-"""jobs.jsonl 读写：追加写新任务；状态更新时把同 id 的最新记录合并（整文件原子重写，带文件锁）。"""
-import json, os, fcntl, uuid, tempfile
+"""jobs.jsonl 读写：追加写新任务；状态更新时把同 id 的最新记录合并（整文件原子重写，带跨平台文件锁）。"""
+import json, os, uuid, tempfile
 from datetime import datetime
 from pathlib import Path
+import platform_compat
+
 QUEUE = Path.home() / "video-hub/queue/jobs.jsonl"
 LOCK = QUEUE.with_suffix(".lock")
 STATUSES = ("pending", "running", "done", "failed")
 
 def now(): return datetime.now().astimezone().isoformat(timespec="seconds")
 
-class _Lock:
-    def __enter__(self):
-        QUEUE.parent.mkdir(parents=True, exist_ok=True)
-        self.f = open(LOCK, "w"); fcntl.flock(self.f, fcntl.LOCK_EX); return self
-    def __exit__(self, *a): fcntl.flock(self.f, fcntl.LOCK_UN); self.f.close()
+class _Lock(platform_compat.FileLock):
+    def __init__(self):
+        super().__init__(LOCK)
 
 def _read():
     if not QUEUE.exists(): return []

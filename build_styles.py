@@ -4,6 +4,8 @@
        .venv/bin/python build_styles.py --init # 用内置默认重新写 styles.json（会覆盖手改内容）"""
 import json, os, subprocess, sys
 from pathlib import Path
+import platform_compat
+FFMPEG_BIN = platform_compat.find_bin("ffmpeg")
 H = os.path.expanduser("~"); ROOT = Path(__file__).resolve().parent; OUT = ROOT / "cache/styles"
 L = H + "/lab"; G = H + "/GrokBridge"; D = H + "/Desktop"
 V2 = L + "/ainews-codex额度-v2"; V3 = L + "/ainews-codex额度-v3"
@@ -178,9 +180,9 @@ def thumbs(doc):
             out = ROOT / p["thumbnail"]
             if not os.path.exists(s): print("缺源", s); p["thumbnail_missing"] = True; continue
             if s.lower().endswith((".mp4", ".mov")):
-                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", str(p.get("thumbnail_seek") or 3), "-i", s, "-frames:v", "1", "-vf", "scale=640:-2", str(out)]
+                cmd = [FFMPEG_BIN, "-y", "-v", "error", "-ss", str(p.get("thumbnail_seek") or 3), "-i", s, "-frames:v", "1", "-vf", "scale=640:-2", str(out)]
             else:
-                cmd = ["ffmpeg", "-y", "-v", "error", "-i", s, "-vf", "scale=640:-2", str(out)]
+                cmd = [FFMPEG_BIN, "-y", "-v", "error", "-i", s, "-vf", "scale=640:-2", str(out)]
             subprocess.run(cmd, stdin=subprocess.DEVNULL); p.pop("thumbnail_missing", None)
             print("ok" if out.exists() else "FAIL", p["id"])
 

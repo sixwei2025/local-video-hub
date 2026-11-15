@@ -7,8 +7,12 @@ import argparse, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
 
 HOME = Path.home()
-VENV = HOME / "video-hub/.venv/bin"
-YTDLP = str(VENV / "yt-dlp")
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import platform_compat
+YTDLP = platform_compat.find_venv_tool(ROOT, "yt-dlp")
+FFPROBE = platform_compat.find_bin("ffprobe")
 DY_PROFILE = HOME / "lab/douyin-publisher/profile"
 CH_CDP = "http://127.0.0.1:9333"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
@@ -52,7 +56,7 @@ def aweme_id(u):
 
 def ffprobe_dur(p):
     try:
-        return round(float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",p],text=True).strip()),2)
+        return round(float(subprocess.check_output([FFPROBE,"-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",p],text=True).strip()),2)
     except Exception: return None
 
 def hdr_download(url, dst, headers):

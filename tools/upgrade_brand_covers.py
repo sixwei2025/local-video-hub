@@ -1,4 +1,4 @@
-#!/opt/homebrew/bin/python3.11
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """汇芯品牌视频中心 (~/video-hub) 封面批量升级与缓存刷新工具
 
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-HUB_DIR = Path("/Users/yuanliuwei/video-hub")
+HUB_DIR = Path(__file__).resolve().parent.parent
 TOOLS_DIR = HUB_DIR / "tools"
 COVERS_OUT_DIR = HUB_DIR / "uploads" / "brand_covers"
 THUMBS_DIR = HUB_DIR / "cache" / "thumbs"
@@ -47,7 +47,7 @@ UPGRADE_JOBS = [
         brand="Skills Hub",
         title_lines=["统管全机技能", "AI技能中央大脑"],
         subtitle="536 项技能去重精选 · 4 大 Agent 工具一键同步",
-        shot="/Users/yuanliuwei/Workbuddy/github-skills-14/huixin-skills-manager/assets/showcase/01-real-interface.png",
+        shot=os.environ.get("SKILLS_MANAGER_SHOT", ""),
         strip_left="袁六伟 · 台州汇芯",
         strip_right="REAL INTERFACE",
     ),

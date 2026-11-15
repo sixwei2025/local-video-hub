@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>汇芯视频中心 · 本地片场</title><link rel="stylesheet" href="/static/cinema.css"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/studio.css?v=20261022-publish2"><link rel="stylesheet" href="/static/story-library.css?v=3"></head><body class="demo">
+<title>汇芯视频中心 · 本地片场</title><link rel="stylesheet" href="/static/cinema.css"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/studio.css?v=20261102-ui1"><link rel="stylesheet" href="/static/story-library.css?v=3"></head><body class="demo">
 <header class="house" id="hero">
 <div class="curtain" aria-hidden="true"><div class="glow"></div><i class="beam l"></i><i class="beam r"></i><div class="valance"></div><div class="fringe"></div></div>
   <div class="marquee">
@@ -22,14 +22,15 @@
   <aside><h4>产线</h4><ul id="lineList"></ul><button class="btn ghostsm" id="rescan">刷新片库</button><div class="meta adm" id="scanInfo"></div></aside>
   <div class="content">
     <div class="filters">
-      <input id="q" placeholder="搜索作品标题、标签…">
+      <input aria-label="搜索作品标题或标签" id="q" placeholder="搜索作品标题、标签…">
       <div class="seg" id="stateSeg"><button data-s="" class="on">全部</button><button data-s="making">制作中</button><button data-s="failed">失败</button><button data-s="confirm">待确认</button><button data-s="ready">待发布</button><button data-s="exported">已导出</button><button data-s="published">已发布</button><button data-s="featured">★ 精选</button><button data-s="archived">已归档</button></div>
-      <select id="sort"><option value="new">最新在前</option><option value="old">最早在前</option><option value="duration">时长最长</option></select>
-      <button class="btn" id="moreBtn">更多筛选 ▾</button>
+      <select id="sort" aria-label="作品排序"><option value="new">最新在前</option><option value="old">最早在前</option><option value="duration">时长最长</option></select>
+      <button class="btn" id="moreBtn" aria-expanded="false" aria-controls="morePanel">更多筛选 ▾</button>
     </div>
     <div class="morepanel" id="morePanel" hidden>
       <label>画幅<select id="aspect"><option value="">全部</option><option value="portrait">竖屏</option><option value="landscape">横屏</option></select></label>
       <label>风格<select id="styleSel"><option value="">全部风格</option></select></label>
+      <label>来源工具<select id="sourceSel"><option value="">全部来源工具</option></select></label>
       <label>标签<select id="tagSel"><option value="">全部标签</option></select></label>
       <label>日期从<input type="date" id="df"></label><label>到<input type="date" id="dt"></label>
     </div>
@@ -91,7 +92,7 @@
   </div>
 </section>
 </main>
-<div id="modal" hidden><div class="mbox"><button class="x" id="mclose" aria-label="关闭">✕</button><div id="mbody"></div></div></div>
+<div id="modal" role="dialog" aria-modal="true" aria-label="作品详情" hidden><div class="mbox"><button class="x" id="mclose" aria-label="关闭">✕</button><div id="mbody"></div></div></div>
 <div id="confirm" hidden><div class="cbox"><div id="cText"></div><div class="row" style="justify-content:flex-end"><button class="btn" id="cNo">再想想</button><button class="primary" id="cYes">确定</button></div></div></div>
-<div id="toasts"></div>
-<script src="/static/stylemodal.js"></script><script src="/static/app.js?v=20261027-clean3"></script><script src="/static/story-library.js?v=3"></script></body></html>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script src="/static/stylemodal.js"></script><script src="/static/app.js?v=20261102-producer2"></script><script src="/static/story-library.js?v=3"></script></body></html>

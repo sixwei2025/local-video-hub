@@ -237,4 +237,5 @@ h1,h2,h3,h4{font-family:var(--ui)}.logo,.marquee h1,.sec h4{font-family:var(--ui
 .vdel{margin-left:auto;align-self:center;background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:6px;font-size:11px;padding:3px 8px;cursor:pointer;white-space:nowrap}.vdel:hover{border-color:var(--red);color:#fff}
 .btn.danger{border-color:rgba(200,16,46,.6);color:#ff8a9a}.btn.danger:hover{background:var(--red);color:#fff}
 .delbox h4{margin:0 0 8px;font-size:17px}.dfiles{max-height:200px;overflow:auto;margin:8px 0;padding:8px 8px 8px 24px;background:rgba(0,0,0,.3);border-radius:6px;font-size:12px;word-break:break-all}.delbox .warn{color:#ffcf8a}
+.src-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:11px;background:rgba(255,255,255,.08);color:var(--cream-2);border:1px solid rgba(255,255,255,.12);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar{top:0}

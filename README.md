@@ -19,7 +19,7 @@ Grok Bot、Claude Code、Codex、WorkBuddy……每个 AI 员工做完短视频�
 ```bash
 git clone https://github.com/sixwei2025/local-video-hub.git
 cd local-video-hub && cp config.example.json config.json
-./start.sh   # 浏览器打开 http://127.0.0.1:8765
+./start.sh   # macOS / Linux 启动（Windows 双击 start.bat 或运行 python start.py）-> http://127.0.0.1:8765
 ```
 
 [它解决什么痛点](#一为什么多-ai-员工团队必须有一个本地视频中心) · [三端界面实拍](#二三大核心工作台实拍) · [六步交片架构](#三系统架构与六步交片流转) · [`hub.py` 机器交片协议](#四ai-员工标准交片协议-hubpy) · [快速启动与产线配置](#五3-分钟启动与自定义产线)
@@ -28,7 +28,7 @@ cd local-video-hub && cp config.example.json config.json
 
 ## 版本记录
 
-当前版本：`v1.0.0` · 2026-11-13
+当前版本：`v1.1.0` · 2026-11-15
 完整变化记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 

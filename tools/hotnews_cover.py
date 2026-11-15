@@ -1,4 +1,4 @@
-#!/opt/homebrew/bin/python3.11
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """热点新闻 / 口播封面生成器 (升级为汇芯双画幅高级感杂志封面引擎)
 

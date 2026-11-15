@@ -5,6 +5,10 @@ from datetime import datetime
 from pathlib import Path
 import queue_lib
 import bot_registry
+import platform_compat
+
+FFMPEG_BIN = platform_compat.find_bin("ffmpeg")
+FFPROBE_BIN = platform_compat.find_bin("ffprobe")
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data/meta.db"
@@ -41,16 +45,25 @@ def _job(jid):
     return j
 
 def scan_roots(): return [os.path.realpath(os.path.expanduser(r)) for r in cfg()["scan_roots"]]
-def under_roots(p): rp = os.path.realpath(p); return any(rp.startswith(r + "/") for r in scan_roots())
+def under_roots(p): return any(platform_compat.is_subpath(p, r) for r in scan_roots())
 
 def probe(p):
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
+        out = subprocess.run([FFPROBE_BIN, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration",
                               "-of", "json", p], capture_output=True, text=True, timeout=30)
         d = json.loads(out.stdout or "{}"); s = (d.get("streams") or [{}])[0]
         return {"duration": float(d.get("format", {}).get("duration") or 0), "width": s.get("width"), "height": s.get("height")}
     except Exception as e:
         raise HubError(6, f"ffprobe 读不出视频：{p}（{e}）")
+
+def probe_image(p):
+    try:
+        out = subprocess.run([FFPROBE_BIN, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                              "-of", "json", p], capture_output=True, text=True, timeout=15)
+        d = json.loads(out.stdout or "{}"); s = (d.get("streams") or [{}])[0]
+        return {"width": int(s.get("width") or 0), "height": int(s.get("height") or 0)}
+    except Exception as e:
+        raise HubError(6, f"读不出封面尺寸：{p}（{e}）")
 
 def ping_rescan():
     try: urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8765/api/rescan", method="POST"), timeout=60).read(); return True
@@ -116,7 +129,7 @@ def check(wid, save=True):
                 if w.get("job_id"):
                     try: j = _job(w["job_id"])
                     except HubError: pass
-                asp = (j or {}).get("aspect") or ""
+                asp = (j or {}).get("aspect") or "16:9"
                 if asp and p["width"] and p["height"]:
                     portrait = p["height"] > p["width"]
                     if asp in ("9:16", "3:4") and not portrait: errs.append(f"画幅不一致：要求 {asp} 竖屏，实际 {p['width']}x{p['height']}")
@@ -126,6 +139,14 @@ def check(wid, save=True):
     cov = [a for a in w["assets"] if a["kind"] == "cover"]
     if not cov: errs.append("缺封面")
     elif not os.path.isfile(cov[-1]["path"]): errs.append(f"封面文件不存在：{cov[-1]['path']}")
+    else:
+        try:
+            ci = probe_image(cov[-1]["path"])
+            cw, ch = ci["width"], ci["height"]
+            if cw <= 0 or ch <= 0 or abs((cw / ch) - (3.0 / 4.0)) > 0.02:
+                errs.append(f"封面比例必须为竖屏 3:4（如 1080x1440），实际为 {cw}x{ch}")
+        except HubError as e:
+            errs.append(e.msg)
     title_max = int((cfg().get("check_rules") or {}).get("title_max") or 50)
     if not (w.get("title") or "").strip(): errs.append("缺标题")
     elif len(w["title"]) > title_max: errs.append(f"标题超过 {title_max} 字（{len(w['title'])} 字）")
@@ -159,7 +180,15 @@ def submit(wid, video=None, cover=None, title=None, desc=None, topics=None, subs
             c.execute("insert into assets(work_id,kind,path,value,label,created_at) values(?,?,?,?,?,?)", (wid,"producer",video,w["producer_bot"],lab,t))
         c.execute("insert into assets(work_id,kind,path,label,created_at) values(?,?,?,?,?)", (wid, "video", video, lab, t))
         if not w.get("selected_path"): c.execute("update works set selected_path=? where id=?", (video, wid))
-    if cover: c.execute("insert into assets(work_id,kind,path,label,created_at) values(?,?,?,?,?)", (wid, "cover", cover, lab, t)); c.execute("update works set cover_path=? where id=?", (cover, wid))
+    if cover:
+        c.execute("insert into assets(work_id,kind,path,label,created_at) values(?,?,?,?,?)", (wid, "cover", cover, lab, t))
+        c.execute("update works set cover_path=? where id=?", (cover, wid))
+        try:
+            thumbs_dir = ROOT / "cache/thumbs"
+            thumbs_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run([FFMPEG_BIN, "-y", "-loglevel", "error", "-i", cover, "-vf", "scale='min(480,iw)':-2", "-q:v", "4", str(thumbs_dir / f"wc_{wid}.jpg")], timeout=20, stdin=subprocess.DEVNULL, check=False)
+        except Exception:
+            pass
     if subs: c.execute("insert into assets(work_id,kind,path,label,created_at) values(?,?,?,?,?)", (wid, "subtitle", subs, lab, t)); c.execute("update works set subtitle_path=? where id=?", (subs, wid))
     sets = {}
     if title is not None: sets["title"] = title.strip()
@@ -223,7 +252,10 @@ def set_producer(wid, bot):
     c = db()
     try:
         _work(c, wid)
-        c.execute("update works set producer_bot=?,updated_at=? where id=?", (bot,now(),wid));c.commit()
+        c.execute("update works set producer_bot=?,updated_at=? where id=?", (bot,now(),wid))
+        # An explicit work ownership correction also replaces stale version owners.
+        c.execute("update assets set value=? where work_id=? and kind='producer'", (bot,wid))
+        c.commit()
     finally: c.close()
     # Only route outstanding revisions for this work; never redirect a running job.
     for j in queue_lib.load_jobs():
@@ -271,16 +303,8 @@ def sub_map():
 import csv as _csv
 DEL_LOG = ROOT / "data/删除记录.csv"
 def trash(paths):
-    """用 Finder 把文件移到废纸篓。返回 (成功列表, 失败[(路径,原因)])。"""
-    ok, bad = [], []
-    for p in paths:
-        if not os.path.exists(p): bad.append((p, "文件不存在")); continue
-        if not under_roots(p): bad.append((p, "不在扫描目录内，拒绝删除")); continue
-        esc = p.replace("\\", "\\\\").replace('"', '\\"')
-        r = subprocess.run(["osascript", "-e", f'tell application "Finder" to delete (POSIX file "{esc}")'], capture_output=True, text=True, timeout=60)
-        if r.returncode == 0 and not os.path.exists(p): ok.append(p)
-        else: bad.append((p, (r.stderr or "Finder 未完成").strip()[:120]))
-    return ok, bad
+    """跨平台移入系统回收站/废纸篓（macOS Finder / Windows Recycle Bin / Linux Trash）。返回 (成功列表, 失败[(路径,原因)])。"""
+    return platform_compat.trash_paths(paths, under_root_fn=under_roots)
 
 def log_delete(rows):
     new = not DEL_LOG.exists()

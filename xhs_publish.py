@@ -115,7 +115,10 @@ def main():
         ok, status = check_login(sid)
     except Exception as e:
         print("NEED_SCAN MCP/登录检查失败：", str(e)[:200])
-        print("请确认 launchctl 服务 com.yuanliuwei.xiaohongshu-mcp 在跑，或人工扫码刷新 cookies")
+        if sys.platform == "darwin":
+            print("请确认 launchctl 服务 com.yuanliuwei.xiaohongshu-mcp 在跑，或人工扫码刷新 cookies")
+        else:
+            print("请确认本机 xiaohongshu-mcp（127.0.0.1:18060）在运行，或人工扫码刷新 cookies")
         return 10
 
     print("LOGIN", status.replace("\n", " | "))

@@ -21,8 +21,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import platform_compat
+
 HUB = ROOT / "hub.py"
-VENV_PY = ROOT / ".venv/bin/python"
+VENV_PY = platform_compat.find_venv_python(ROOT)
+FFMPEG_BIN = platform_compat.find_bin("ffmpeg")
+FFPROBE_BIN = platform_compat.find_bin("ffprobe")
 CFG_PATH = ROOT / "config.json"
 DB_PATH = ROOT / "data/meta.db"
 REG_PATH = ROOT / "bot_registry.json"
@@ -179,7 +185,7 @@ def version_key(stem: str, cfg) -> tuple[str, int | None]:
 def probe_duration(path: str) -> float:
     try:
         r = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path],
+            [FFPROBE_BIN, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path],
             capture_output=True,
             text=True,
             timeout=30,
@@ -220,7 +226,7 @@ def make_cover(video: str, out: str) -> str:
     # 抽首帧，裁成 3:4
     vf = "scale=1080:1440:force_original_aspect_ratio=increase,crop=1080:1440"
     subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-frames:v", "1", "-vf", vf, out],
+        [FFMPEG_BIN, "-y", "-loglevel", "error", "-i", video, "-frames:v", "1", "-vf", vf, out],
         check=True,
         timeout=90,
         stdin=subprocess.DEVNULL,

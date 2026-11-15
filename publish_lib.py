@@ -1,7 +1,8 @@
 """发布队列 ~/video-hub/queue/publish.jsonl + 平台探测 + 封面截取 + 调用现有发布器。"""
-import json, os, re, sqlite3, subprocess, uuid, fcntl, tempfile
+import json, os, re, sqlite3, subprocess, sys, uuid, tempfile
 from datetime import datetime
 from pathlib import Path
+import platform_compat
 ROOT = Path(__file__).resolve().parent
 QUEUE = ROOT / "queue/publish.jsonl"; LOCK = QUEUE.with_suffix(".lock")
 PKG = ROOT / "queue/publish_packages"; COVERS = ROOT / "cache/covers"; LOGS = ROOT / "data/publish_logs"
@@ -33,10 +34,9 @@ def job_account(j):
     return a if a in CHANNEL_ACCOUNTS else DEFAULT_CHANNEL_ACCOUNT
 
 def now(): return datetime.now().astimezone().isoformat(timespec="seconds")
-class _L:
-    def __enter__(self):
-        QUEUE.parent.mkdir(parents=True, exist_ok=True); self.f = open(LOCK, "w"); fcntl.flock(self.f, fcntl.LOCK_EX)
-    def __exit__(self, *a): fcntl.flock(self.f, fcntl.LOCK_UN); self.f.close()
+class _L(platform_compat.FileLock):
+    def __init__(self):
+        super().__init__(LOCK)
 def _read():
     out = {}
     if QUEUE.exists():
@@ -84,7 +84,7 @@ def mark_published(video_path, platform, url=""):
 
 # ---------- 平台探测（只读，不碰浏览器） ----------
 def _pg(pat):
-    return subprocess.run(["pgrep", "-f", pat], capture_output=True, text=True).stdout.strip()
+    return platform_compat.process_running(pat)
 def platforms():
     dy = {"id": "douyin", "name": "抖音", "ok": True, "reason": "", "mode": "自动（Playwright + 已登录 profile，默认演练）"}
     if not (DOUYIN / "publish.py").exists(): dy.update(ok=False, reason="找不到 ~/lab/douyin-publisher/publish.py")
@@ -112,7 +112,8 @@ def platforms():
         try:
             s.connect(("127.0.0.1", 18060)); s.close()
         except Exception:
-            xhs.update(ok=False, reason="小红书 MCP 未在 127.0.0.1:18060 监听（launchctl start com.yuanliuwei.xiaohongshu-mcp）")
+            hint = "launchctl start com.yuanliuwei.xiaohongshu-mcp" if sys.platform == "darwin" else "请启动 xiaohongshu-mcp 服务"
+            xhs.update(ok=False, reason=f"小红书 MCP 未在 127.0.0.1:18060 监听（{hint}）")
     return [dy, ch, xhs]
 
 def channel_account_status(name):
@@ -138,7 +139,7 @@ def make_covers(vid, video):
             "crop='iw/1.25':'ih/1.25',scale=1440:1080")
     for out, vf in ((v, vf_v), (h, vf_h)):
         if not out.exists() or out.stat().st_mtime < os.path.getmtime(video):
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.01", "-i", video, "-frames:v", "1", "-vf", vf, "-q:v", "2", str(out)],
+            subprocess.run([platform_compat.find_bin("ffmpeg"), "-y", "-v", "error", "-ss", "0.01", "-i", video, "-frames:v", "1", "-vf", vf, "-q:v", "2", str(out)],
                            stdin=subprocess.DEVNULL, timeout=60)
     return str(v), str(h)
 
@@ -280,16 +281,16 @@ def command(j, real=False):
     小红书= xhs_publish.py --check-only（只校验字段+check_login_status，不调 publish_*，不弹码）。"""
     if j["platform"] == "douyin":
         p = douyin_package(j)
-        argv = [str(DOUYIN / ".venv/bin/python"), "publish.py", str(p), "--shot", str(LOGS / f'{j["id"]}.png')]
+        argv = [platform_compat.find_venv_python(DOUYIN), "publish.py", str(p), "--shot", str(LOGS / f'{j["id"]}.png')]
         if real: argv.insert(3, "--publish")
         return str(DOUYIN), argv
     if j["platform"] == "xhs":
         p = xhs_package(j)
-        py = str(ROOT / ".venv/bin/python") if (ROOT / ".venv/bin/python").exists() else "python3"
+        py = platform_compat.find_venv_python(ROOT)
         argv = [py, str(ROOT / "xhs_publish.py"), str(p), "--publish" if real else "--check-only"]
         return str(ROOT), argv
     # channels
-    argv = [str(CHANNELS / "venv/bin/python"), "upload_draft.py"]
+    argv = [platform_compat.find_venv_python(CHANNELS), "upload_draft.py"]
     argv += [j["video_path"], j["short_title"], channels_desc(j)] if real else ["--check-only"]
     if real:  # 六伟硬性要求：视频号必须上传指定 3:4 竖封面；横封面(4:3)仅在平台必填时由脚本使用
         if not j.get("cover"): raise ValueError("视频号任务缺少 cover（3:4 竖封面），拒绝发布")
@@ -335,11 +336,14 @@ def enqueue_batch(specs, approved=False):
         js = _read(); result = []; created = []
         for spec in specs:
             spec = ensure_required_topic(dict(spec))
+            spec_acc = (spec.get('account') or '').strip()
             if any(j['platform'] == spec['platform'] and j['video_path'] == spec['video_path']
+                   and (j.get('account') or '').strip() == spec_acc
                    and j.get('needs_verification') and j['status'] != 'done' for j in js):
                 raise ValueError('上次发布结果未确认，请先在平台核对，避免重复发布')
             old = next((j for j in reversed(js) if j['platform'] == spec['platform']
                         and j['video_path'] == spec['video_path']
+                        and (j.get('account') or '').strip() == spec_acc
                         and j['status'] in ('pending', 'running', 'done')), None)
             if old:
                 if old['status'] == 'pending':

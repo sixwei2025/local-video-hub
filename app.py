@@ -1,4 +1,4 @@
-import hub_lib, dedup_core, sys, glob
+import hub_lib, dedup_core, source_classifier, platform_compat, sys, glob
 import shutil, csv, hashlib, json, os, re, sqlite3, subprocess, threading, time
 from datetime import datetime
 from pathlib import Path
@@ -13,10 +13,8 @@ CFG_PATH = ROOT / "config.json"
 DB = ROOT / "data/meta.db"
 THUMBS = ROOT / "cache/thumbs"
 UPLOADS = ROOT / "uploads"
-# launchd 无 shell PATH，裸调 ffmpeg 会 FileNotFound；webp 编码器在 brew ffmpeg 8.1 也常缺
-FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-if not Path(FFMPEG).is_file():
-    FFMPEG = "/usr/local/bin/ffmpeg"
+FFMPEG = platform_compat.find_bin("ffmpeg")
+FFPROBE = platform_compat.find_bin("ffprobe")
 STATUS_NAMES = {"test": "测试", "review": "待审", "published": "已发布"}
 
 app = FastAPI(title="视频中心")
@@ -51,6 +49,8 @@ def db():
                  label text, created_at text)""")
     if "first_seen" not in [r[1] for r in c.execute("pragma table_info(works)")]:
         c.execute("alter table works add column first_seen int default 0")  # 首次入库时间(epoch)；0=基线（存量作品，不算新增）
+    if "source_tool" not in [r[1] for r in c.execute("pragma table_info(works)")]:
+        c.execute("alter table works add column source_tool text")
     c.execute("""create trigger if not exists works_first_seen after insert on works when coalesce(new.first_seen,0)=0
                  begin update works set first_seen=cast(strftime('%s','now') as int) where id=new.id; end""")
     c.commit()
@@ -90,7 +90,7 @@ def _scan_files():
     try: _st = queue_lib.STYLES.read_text(encoding="utf-8")
     except Exception: _st = ""
     protect = set(pub) | set(re.findall(r'"(/[^"]+)"', _st)) | {ex(x) for x in re.findall(r'"(~/[^"]+)"', _st)} | set(hub_lib.sub_map())
-    roots = sorted({os.path.realpath(ex(v)) for k, v in c.get("output_dirs", {}).items() if not k.startswith("_")})
+    roots = sorted({os.path.realpath(ex(v)) for k, v in c.get("output_dirs", {}).items() if not k.startswith("_")} | {os.path.realpath(ex(r)) for r in c.get("scan_roots", [])})
     frag_re = re.compile(r"^(?:[A-Za-z0-9]{1,2}|[A-Za-z]\d+|film|raw|out|output|final|video|base|tmp|render)$", re.I)   # 碎片名：v / p2 / film / raw …
     def _add(p):
         e = os.path.splitext(p)[1].lower()
@@ -105,12 +105,13 @@ def _scan_files():
     for root in roots:
         for dp, dns, fns in os.walk(root):
             if "node_modules" in dns or "package.json" in fns: dns[:] = []; continue
-            dns[:] = [d for d in dns if not d.startswith(".") and not any(e.search(os.path.join(dp, d) + "/") for e in excl)]
+            dns[:] = [d for d in dns if not d.startswith(".") and not any(e.search(platform_compat.norm_match_path(os.path.join(dp, d)) + "/") for e in excl)]
             for fn in fns:
                 _add(os.path.join(dp, fn))
     def line_of(p):
+        mp = platform_compat.norm_match_path(p)
         for r, l in rules:
-            if r.search(p): return l
+            if r.search(mp): return l
         return "other"
     # 封面：同目录同名图片，或文件名含 封面/cover 且与视频同前缀
     imgs_by_dir = {}
@@ -143,13 +144,14 @@ def _scan_files():
     for rp, info in pub.items():
         if os.path.exists(rp): continue
         for it in items:
-            if it["kind"] != "cover" and it["name"] == os.path.basename(rp) and it["path"].startswith(os.path.dirname(rp) + "/"):
+            if it["kind"] != "cover" and it["name"] == os.path.basename(rp) and platform_compat.is_subpath(it["path"], os.path.dirname(rp)):
                 it["auto_status"] = "published"; it["publish"] = info
     srules = [(re.compile(r["match"], re.I), r["type"], r["style"]) for r in c.get("style_rules", {}).get("rules", [])]
     for it in items:
         it["auto_type"], it["auto_style"] = "", ""
+        mp = platform_compat.norm_match_path(it["path"])
         for rx, t, s in srules:
-            if rx.search(it["path"]): it["auto_type"], it["auto_style"] = t, s; break
+            if rx.search(mp): it["auto_type"], it["auto_style"] = t, s; break
     items = [it for it in items if os.path.isfile(it["path"])]
     items.sort(key=lambda x: x["mtime"], reverse=True)
     with LOCK:
@@ -172,13 +174,26 @@ def probe_all():
         old = PROBE.get(it["path"])
         if old and old.get("mtime") == it["mtime"]: continue
         try:
-            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation:format=duration",
+            r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,width,height:stream_side_data=rotation:stream_tags=handler_name:format=duration:format_tags=encoder,comment,major_brand",
                                 "-of", "json", it["path"]], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
-            j = json.loads(r.stdout or "{}"); s = (j.get("streams") or [{}])[0]
+            j = json.loads(r.stdout or "{}")
+            streams = j.get("streams") or []
+            s = next((x for x in streams if x.get("codec_type") == "video"), streams[0] if streams else {})
+            has_audio = any(x.get("codec_type") == "audio" for x in streams)
             w, h = s.get("width"), s.get("height")
             rot = abs(int(float(((s.get("side_data_list") or [{}])[0]).get("rotation", 0) or 0)))
             if rot in (90, 270): w, h = h, w
-            PROBE[it["path"]] = {"mtime": it["mtime"], "width": w, "height": h, "duration": round(float((j.get("format") or {}).get("duration") or 0), 2)}
+            ft = (j.get("format") or {}).get("tags") or {}
+            st_tags = (s.get("tags") or {}) if isinstance(s, dict) else {}
+            PROBE[it["path"]] = {
+                "mtime": it["mtime"], "width": w, "height": h,
+                "duration": round(float((j.get("format") or {}).get("duration") or 0), 2),
+                "has_audio": has_audio,
+                "encoder": str(ft.get("encoder") or ""),
+                "comment": str(ft.get("comment") or ""),
+                "handler_name": str(st_tags.get("handler_name") or ""),
+                "major_brand": str(ft.get("major_brand") or ""),
+            }
             changed += 1
             if changed % 50 == 0: PROBE_F.write_text(json.dumps(PROBE))
         except Exception: pass
@@ -488,26 +503,52 @@ def _work_cards_raw(items):
         d = dict(rep); d.update(work_id=w.get("id") or wid_of(k), group_key=k, versions_count=len(vs), is_selected=bool(w.get("selected_path")) and w.get("selected_path") == rep["path"],
             state=state, state_name=STATES[state], featured=bool(w.get("featured")), archived=bool(w.get("archived")), work_title=title,
             description=w.get("description") or "", topics=json.loads(w.get("topics") or "[]"), version_ids=[v["id"] for v in vs])
-        d["thumb_url"] = f"/workcover/{d['work_id']}?v={cover_ver(w)}" if w.get("cover_path") and w.get("origin") == "bot" else f"/thumb/{rep['id']}"
-        d.update(responsible_bot=hub_lib.bot_registry.responsible(d.get("video_type"),d.get("line")), producer_bot=w.get("producer_bot") or "", stage=w.get("stage") or "", origin=w.get("origin") or "scan", check_errors=json.loads(w.get("check_errors") or "[]"), job_id=w.get("job_id"), error=w.get("error"))
+        has_wc = bool(w.get("cover_path")) or (THUMBS / f"wc_{d['work_id']}.jpg").exists()
+        d["thumb_url"] = f"/workcover/{d['work_id']}?v={cover_ver(w)}" if has_wc and w.get("origin") == "bot" else f"/thumb/{rep['id']}"
+        src_info = source_classifier.classify_video(
+            rep["path"],
+            work_id=d["work_id"],
+            producer_bot=w.get("producer_bot") or "",
+            manual_source_tool=w.get("source_tool") or "",
+            line=d.get("line") or "",
+            probe_meta=PROBE.get(rep["path"]),
+        )
+        d.update(
+            responsible_bot=hub_lib.bot_registry.responsible(d.get("video_type"),d.get("line")),
+            producer_bot=w.get("producer_bot") or "", stage=w.get("stage") or "", origin=w.get("origin") or "scan",
+            source_tool=src_info["source_tool"], source_category=src_info["source_category"],
+            source_reason=src_info["reason"], source_confidence=src_info["confidence"],
+            check_errors=json.loads(w.get("check_errors") or "[]"), job_id=w.get("job_id"), error=w.get("error"),
+        )
         out.append(d)
     for k, w in rows.items():   # bot 作品还没有成片：占位卡（制作中）
         if k in g or w.get("origin") != "bot": continue
+        has_wc = bool(w["cover_path"]) or (THUMBS / f"wc_{w['id']}.jpg").exists()
+        src_info = source_classifier.classify_video(
+            "",
+            work_id=w["id"],
+            producer_bot=w.get("producer_bot") or "",
+            manual_source_tool=w.get("source_tool") or "",
+            line=w.get("line") or "",
+        )
         out.append({"id": "", "work_id": w["id"], "group_key": k, "path": "", "title": w["title"] or "", "work_title": w["title"] or "未命名作品", "line": w.get("line") or "lab",
             "kind": "final", "mtime": time.mktime(time.strptime(w["created_at"][:19], "%Y-%m-%dT%H:%M:%S")), "date": w["created_at"][:10], "tags": [], "duration": None,
             "portrait": False, "width": None, "video_type": w.get("video_type") or "", "style_id": w.get("style_id") or "",
             "video_type_name": style_names(w.get("video_type") or "", w.get("style_id") or "")[0], "style_name": style_names(w.get("video_type") or "", w.get("style_id") or "")[1],
             "versions_count": 0, "version_ids": [], "is_selected": False, "state": w["state"], "state_name": STATES.get(w["state"], w["state"]),
             "featured": bool(w["featured"]), "archived": bool(w["archived"]), "description": w.get("description") or "", "topics": json.loads(w.get("topics") or "[]"),
-            "thumb_url": f"/workcover/{w['id']}?v={cover_ver(w)}" if w.get("cover_path") else "", "stage": w.get("stage") or "", "origin": "bot",
-            "producer_bot": w.get("producer_bot") or "", "check_errors": json.loads(w.get("check_errors") or "[]"), "job_id": w.get("job_id"), "error": w.get("error"), "really_published": False, "size": 0, "dir": ""})
+            "thumb_url": f"/workcover/{w['id']}?v={cover_ver(w)}" if has_wc else "", "stage": w.get("stage") or "", "origin": "bot",
+            "producer_bot": w.get("producer_bot") or "",
+            "source_tool": src_info["source_tool"], "source_category": src_info["source_category"],
+            "source_reason": src_info["reason"], "source_confidence": src_info["confidence"],
+            "check_errors": json.loads(w.get("check_errors") or "[]"), "job_id": w.get("job_id"), "error": w.get("error"), "really_published": False, "size": 0, "dir": ""})
     return out
 
 def making_jobs(): return [j for j in queue_lib.load_jobs() if j["status"] in ("pending", "running")]
 
 @app.get("/api/works")
 def api_works(line: str = "", state: str = "", featured: int = 0, archived: int = 0, q: str = "", tag: str = "",
-              date_from: str = "", date_to: str = "", style: str = "", aspect: str = "", sort: str = "new", offset: int = 0, limit: int = 60):
+              date_from: str = "", date_to: str = "", style: str = "", aspect: str = "", source_tool: str = "", sort: str = "new", offset: int = 0, limit: int = 60):
     items = with_meta(INDEX["items"]); ql = q.lower().strip()
     def vok(i):
         if tag and tag not in i["tags"]: return False
@@ -523,7 +564,8 @@ def api_works(line: str = "", state: str = "", featured: int = 0, archived: int 
         if bool(archived) != w["archived"]: return False
         if featured and not w["featured"]: return False
         if state and w["state"] not in state.split(","): return False
-        if ql and ql not in (w["work_title"] + " " + w["title"] + " " + w["path"] + " " + " ".join(w["tags"])).lower(): return False
+        if source_tool and w.get("source_tool") != source_tool: return False
+        if ql and ql not in (w["work_title"] + " " + w["title"] + " " + w["path"] + " " + str(w.get("source_tool") or "") + " " + " ".join(w["tags"])).lower(): return False
         return vok(w)
     out = [w for w in cards if ok(w)]
     if sort == "old": out.sort(key=lambda x: x["mtime"])
@@ -566,6 +608,17 @@ def api_work_update(wid: str, body: dict):
     if "selected_version_id" in body:
         v = INDEX["by_id"].get(body["selected_version_id"] or "")
         sets["selected_path"] = v["path"] if v else None
+    if "source_tool" in body:
+        new_tool = (body["source_tool"] or "").strip()
+        sets["source_tool"] = new_tool or None
+        rep_path = w["selected_path"] or ""
+        if not rep_path:
+            for item in INDEX["items"]:
+                if item.get("group_key") == w["group_key"] and item.get("kind") == "final":
+                    rep_path = item["path"]
+                    break
+        if new_tool:
+            source_classifier.learn_rule(work_id=wid, path=rep_path, tool=new_tool, remember=bool(body.get("remember_source", True)))
     was_making = w["state"] == "making"
     if sets:
         sets["updated_at"] = queue_lib.now()
@@ -578,7 +631,12 @@ def api_work_update(wid: str, body: dict):
     return api_work(wid)
 
 def cover_ver(w):
-    """封面版本参数：封面文件 mtime 整数；文件不存在用 updated_at（避免 /workcover 缓存显示旧图）"""
+    """封面版本参数：优先缩略图缓存 wc_{wid}.jpg 或封面文件 mtime 整数；都不存在用 updated_at"""
+    wid = (w or {}).get("id") or ""
+    t = THUMBS / f"wc_{wid}.jpg"
+    if wid and t.exists():
+        try: return str(int(t.stat().st_mtime))
+        except Exception: pass
     p = (w or {}).get("cover_path") or ""
     try: return str(int(os.path.getmtime(p)))
     except Exception: return re.sub(r"\D", "", (w or {}).get("updated_at") or "") or "0"
@@ -589,8 +647,13 @@ def cover_ver_id(wid):
 @app.get("/workcover/{wid}")
 def workcover(wid: str):
     c = db(); r = c.execute("select cover_path from works where id=?", (wid,)).fetchone(); c.close()
-    if not r or not r[0] or not os.path.isfile(r[0]): raise HTTPException(404)
-    src = r[0]; t = THUMBS / f"wc_{wid}.jpg"  # jpg：brew ffmpeg 8.x 常无 webp 编码器
+    src = r[0] if r and r[0] else ""
+    t = THUMBS / f"wc_{wid}.jpg"  # jpg：brew ffmpeg 8.x 常无 webp 编码器
+    src_ok = bool(src) and os.path.isfile(src)
+    if not src_ok:
+        if t.exists():
+            return FileResponse(t, headers={"Cache-Control": "max-age=86400"})
+        raise HTTPException(404)
     if not t.exists() or t.stat().st_mtime < os.path.getmtime(src):
         try:
             subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src, "-vf", "scale='min(480,iw)':-2", "-q:v", "4", str(t)], timeout=20, stdin=subprocess.DEVNULL, check=False)
@@ -621,6 +684,19 @@ def api_producers():
         known=[r[0] for r in c.execute("select distinct producer_bot from works where coalesce(producer_bot,'')!='' order by producer_bot") if r[0] not in registry.get("excluded_roles",[])]
         return {"items":list(dict.fromkeys(registered+known)),"bots":registry["bots"]}
     finally: c.close()
+
+@app.get("/api/sources")
+def api_sources():
+    cards = [w for w in work_cards(with_meta(INDEX["items"])) if not w["archived"]]
+    counts: dict[str, int] = {}
+    for w in cards:
+        t = w.get("source_tool") or "未归类来源"
+        counts[t] = counts.get(t, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {
+        "counts": [{"tool": k, "count": v} for k, v in ranked],
+        **source_classifier.list_rules(),
+    }
 
 @app.post("/api/jobs/{jid}/retry")
 def api_retry(jid: str):
@@ -797,7 +873,7 @@ def _ref_ok(pth):
     a = os.path.abspath(pth); return a.startswith(str(UPLOADS) + os.sep) or a.startswith(str(MYSTY) + os.sep)
 def _probe(pth):
     try:
-        o = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height:format=duration", "-of", "json", pth], capture_output=True, text=True, timeout=15)
+        o = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=width,height:format=duration", "-of", "json", pth], capture_output=True, text=True, timeout=15)
         j = json.loads(o.stdout); st = next((x for x in j.get("streams", []) if x.get("width")), {})
         return {"duration": float(j.get("format", {}).get("duration") or 0), "portrait": (st.get("height") or 0) > (st.get("width") or 0)}
     except Exception: return {"duration": 0, "portrait": False}
@@ -943,22 +1019,32 @@ def _create_publish_jobs(body: dict):
     plats = [p for p in body.get("platforms", []) if p in publish_lib.PLATFORM_NAMES]
     if not plats: raise HTTPException(400, "至少选一个平台")
     ok = {p["id"]: p for p in publish_lib.platforms()}
+    accounts_map = body.get("accounts") if isinstance(body.get("accounts"), dict) else {}
     out = []
     for p in plats:
         if body.get("_website_approved") and publish_lib.today_count(p) >= publish_lib.DAILY_LIMIT[p]: raise HTTPException(400, f"{ok[p]['name']}今日发布数量已达上限")
         if not ok[p]["ok"]: raise HTTPException(400, f"{ok[p]['name']} 暂不可用：{ok[p]['reason']}")
-        j = {"video_id": it["id"], "video_path": it["path"], "platform": p, "title": body.get("title", "").strip(),
-             "short_title": body.get("short_title", "").strip(), "desc": body.get("desc", "").strip(),
-             "topics": [t.strip().lstrip("#") for t in body.get("topics", []) if t.strip()],
-             "cover": body.get("cover") or "", "cover_h": body.get("cover_h") or "",
-             "ai_declare": bool(body.get("ai_declare")) if p == "douyin" else False, "work_id": wk["work_id"] if wk else ""}
-        if p == "channels":
-            j["account"] = (body.get("account") or "").strip() or publish_lib.auto_account(it["line"], j["title"], j["short_title"], j["desc"], j["topics"])
-            st = publish_lib.channel_account_status(j["account"]) if j["account"] in publish_lib.CHANNEL_ACCOUNTS else None
-            if st and not st["ok"]: raise HTTPException(400, f"视频号「{j['account']}」暂不可用：{st['reason']}")
-        e = publish_lib.validate(j)
-        if e: raise HTTPException(400, f"{publish_lib.PLATFORM_NAMES[p]}：" + "；".join(e))
-        out.append(j)
+        raw_accs = accounts_map.get(p) if isinstance(accounts_map.get(p), list) else []
+        acc_list = [str(a).strip() for a in raw_accs if str(a).strip()]
+        if not acc_list:
+            if p == "channels":
+                acc_list = [(body.get("account") or "").strip() or publish_lib.auto_account(it["line"], body.get("title", ""), body.get("short_title", ""), body.get("desc", ""), body.get("topics", []))]
+            else:
+                acc_list = [(body.get("account") or "").strip() or ""]
+        for acc in acc_list:
+            j = {"video_id": it["id"], "video_path": it["path"], "platform": p, "title": body.get("title", "").strip(),
+                 "short_title": body.get("short_title", "").strip(), "desc": body.get("desc", "").strip(),
+                 "topics": [t.strip().lstrip("#") for t in body.get("topics", []) if t.strip()],
+                 "cover": body.get("cover") or "", "cover_h": body.get("cover_h") or "",
+                 "ai_declare": bool(body.get("ai_declare")) if p == "douyin" else False, "work_id": wk["work_id"] if wk else ""}
+            if acc:
+                j["account"] = acc
+            if p == "channels":
+                st = publish_lib.channel_account_status(j["account"]) if j.get("account") in publish_lib.CHANNEL_ACCOUNTS else None
+                if st and not st["ok"]: raise HTTPException(400, f"视频号「{j['account']}」暂不可用：{st['reason']}")
+            e = publish_lib.validate(j)
+            if e: raise HTTPException(400, f"{publish_lib.PLATFORM_NAMES[p]}：" + "；".join(e))
+            out.append(j)
     try: return {"items": publish_lib.enqueue_batch(out, approved=body.get("_website_approved") is True)}
     except ValueError as e: raise HTTPException(409, str(e))
 
@@ -1070,7 +1156,7 @@ def pub_dryrun(pid: str):
     if DRY.get(pid) == "running": return {"running": True}
     def run():
         DRY[pid] = "running"
-        try: subprocess.run([str(ROOT / ".venv/bin/python"), str(ROOT / "pub.py"), "dryrun", pid], cwd=ROOT, capture_output=True, timeout=1800)
+        try: subprocess.run([platform_compat.find_venv_python(ROOT), str(ROOT / "pub.py"), "dryrun", pid], cwd=ROOT, capture_output=True, timeout=1800)
         finally: DRY[pid] = "done"
     threading.Thread(target=run, daemon=True).start(); return {"running": True}
 

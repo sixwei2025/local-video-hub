@@ -6,9 +6,10 @@ import json, os, subprocess, sys
 from pathlib import Path
 from fastapi import APIRouter
 from pydantic import BaseModel
+import platform_compat
 
 ROOT = Path(__file__).resolve().parent
-PY = str(ROOT / ".venv/bin/python")
+PY = platform_compat.find_venv_python(ROOT)
 RESOLVER = str(ROOT / "tools/resolve_ref.py")
 REFS = ROOT / "uploads/refs"
 router = APIRouter()

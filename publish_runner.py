@@ -1,6 +1,7 @@
 """Explicit user-click publication. Serialize shared browser access; never auto-retry."""
-import fcntl, subprocess, threading
+import subprocess, threading
 from pathlib import Path
+import platform_compat
 import publish_lib as P
 
 _ACTIVE = set()
@@ -11,8 +12,7 @@ def start(ids):
         try:
             # Both adapters share the desktop, so only one real upload at a time.
             P.QUEUE.parent.mkdir(parents=True, exist_ok=True)
-            with open(P.QUEUE.parent / 'publish-execution.lock', 'w') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with platform_compat.FileLock(P.QUEUE.parent / 'publish-execution.lock'):
                 j = P.get(jid)
                 if not j or j['status'] != 'pending' or not j.get('approved_at'):
                     return
@@ -21,7 +21,7 @@ def start(ids):
                     P.update(jid, paused_note=pr)
                     return
                 try:
-                    result = subprocess.run([str(P.ROOT / '.venv/bin/python'), str(P.ROOT / 'pub.py'),
+                    result = subprocess.run([platform_compat.find_venv_python(P.ROOT), str(P.ROOT / 'pub.py'),
                                              'run', jid, '--approved'], cwd=P.ROOT,
                                             capture_output=True, text=True, timeout=1900)
                     current = P.get(jid)

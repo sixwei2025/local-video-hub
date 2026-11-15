@@ -19,13 +19,15 @@ async function init(){[CFG,STY]=await Promise.all([api("/api/config"),api("/api/
  STY.types.filter(t=>isHotTalk(t.id)).forEach(t=>t.name="热点口播");
  $("#genLine").innerHTML=CFG.lines.filter(l=>l.id!="other").map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join("");
  $("#styleSel").innerHTML=`<option value="">全部风格</option>`+STY.types.map(t=>`<optgroup label="${esc(t.name)}">`+t.presets.filter(p=>!p.custom).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")+`</optgroup>`).join("")+`<option value="none">未识别</option>`;
- await loadOutDirs();await renderTypesMem();await loadStats();restoreCreationDraft();loadTags();route();window.onhashchange=route}
+ await loadOutDirs();await renderTypesMem();await loadStats();restoreCreationDraft();loadTags();loadSources();route();window.onhashchange=route}
+let currentRoute="",routeScroll={};
 function route(){const [h0,qs]=location.hash.slice(1).split("?");const t=["gen","pub"].includes(h0)?h0:"lib";
+ if(currentRoute!==t){if(currentRoute)routeScroll[currentRoute]=window.scrollY;currentRoute=t;requestAnimationFrame(()=>window.scrollTo({top:routeScroll[t]||0,behavior:"instant"}))}
  if(t=="gen"&&qs){const q=new URLSearchParams(qs);setTimeout(()=>sameStyle(q.get("t"),q.get("s"),q.get("topic")),0);history.replaceState(null,"","#gen")}$$(".mainnav a").forEach(a=>a.classList.toggle("on",a.dataset.tab==t));
  ["lib","gen","pub"].forEach(x=>$("#tab-"+x).hidden=x!=t);$(".newbtn").hidden=t=="gen";if(t=="lib")loadWorks(true);else if(t=="gen")loadJobs();else{loadReady();loadPubs()}}
 /* 待办计数 */
 async function loadTodo(){const T=await api("/api/todo");renderHero(T);
- $("#todo").innerHTML=[...(T.failed?[["failed","失败","#lib?failed"]]:[]),["making","制作中","#gen"],["confirm","待确认","#lib?confirm"],["ready","待发布","#pub"]].map(([k,n,h])=>`<a class="td ${k} ${T[k]?"has":""}" data-h="${h}"><b>${T[k]}</b>${n}</a>`).join("")+`<span class="tdx">已导出 ${T.exported||0} · 已发布 ${T.published} · 作品 ${T.works}</span>`;
+ $("#todo").innerHTML=[...(T.failed?[["failed","失败","#lib?failed"]]:[]),["making","待制作作品","#gen"],["confirm","待确认","#lib?confirm"],["ready","待发布","#pub"]].map(([k,n,h])=>`<a class="td ${k} ${T[k]?"has":""}" data-h="${h}"><b>${T[k]}</b>${n}</a>`).join("")+`<span class="tdx">已导出 ${T.exported||0} · 已发布 ${T.published} · 作品 ${T.works}</span>`;
  $$("#todo .td").forEach(a=>a.onclick=()=>{const[h,s]=a.dataset.h.split("?");if(s){setState(s);if(location.hash!="#lib")location.hash="#lib"}else location.hash=h});return T}
 async function loadStats(){STATS=await api("/api/stats");const T=STATS.top;loadTodo();
  $("#scanInfo").textContent=STATS.scanned_at?`上次扫描 ${STATS.scanned_at}`:"正在扫描…";
@@ -34,13 +36,14 @@ async function loadStats(){STATS=await api("/api/stats");const T=STATS.top;loadT
  $$("#lineList li").forEach(li=>li.onclick=()=>{st.line=li.dataset.l;$$("#lineList li").forEach(x=>x.classList.toggle("on",x==li));loadWorks(true)});
  if(!STATS.scanned_at)setTimeout(()=>{loadStats();loadWorks(true)},2000)}
 async function loadTags(){const t=await api("/api/tags");$("#tagSel").innerHTML=`<option value="">全部标签</option>`+Object.keys(t).map(k=>`<option>${esc(k)}</option>`).join("")}
+async function loadSources(){try{const s=await api("/api/sources");const cur=$("#sourceSel").value;const opts=(s.counts||[]).map(x=>`<option value="${esc(x.tool)}">${esc(x.tool)} (${x.count})</option>`).join("");$("#sourceSel").innerHTML=`<option value="">全部来源工具</option>`+opts;$("#sourceSel").value=cur;window.__SOURCE_PRESETS=s.presets||[]}catch(e){}}
 /* 作品管理 */
 const SN={"":"全部",making:"制作中",failed:"失败",exported:"已导出",confirm:"待确认",ready:"待发布",published:"已发布",featured:"★ 精选",archived:"已归档"};
 function setState(s){st.s=s;$$("#stateSeg button").forEach(x=>x.classList.toggle("on",x.dataset.s==s));loadWorks(true)}
 function params(off){const s=st.s;return new URLSearchParams({line:st.line,state:["making","failed","confirm","ready","exported","published"].includes(s)?s:"",featured:s=="featured"?1:0,archived:s=="archived"?1:0,
- q:$("#q").value,tag:$("#tagSel").value,date_from:$("#df").value,date_to:$("#dt").value,style:$("#styleSel").value,aspect:$("#aspect").value,sort:$("#sort").value,offset:off,limit:PAGE})}
+ q:$("#q").value,tag:$("#tagSel").value,date_from:$("#df").value,date_to:$("#dt").value,style:$("#styleSel").value,source_tool:$("#sourceSel").value,aspect:$("#aspect").value,sort:$("#sort").value,offset:off,limit:PAGE})}
 function renderChips(){const c=[];if(st.line)c.push(["line",lineOf(st.line).name]);if(st.s)c.push(["s",SN[st.s]]);if($("#q").value)c.push(["q","搜索："+$("#q").value]);
- [["aspect","画幅"],["styleSel","风格"],["tagSel","标签"],["df","从"],["dt","到"]].forEach(([id,n])=>{const e=$("#"+id);if(e.value)c.push([id,n+"："+(e.selectedOptions?e.selectedOptions[0].text:e.value)])});
+ [["aspect","画幅"],["styleSel","风格"],["sourceSel","来源"],["tagSel","标签"],["df","从"],["dt","到"]].forEach(([id,n])=>{const e=$("#"+id);if(e.value)c.push([id,n+"："+(e.selectedOptions?e.selectedOptions[0].text:e.value)])});
  $("#chips").innerHTML=c.map(([k,t])=>`<span class="chip" data-k="${k}">${esc(t)} ✕</span>`).join("")+(c.length>1?`<a class="clear" href="#lib">一键清除</a>`:"");
  $$("#chips .chip").forEach(x=>x.onclick=()=>{clr(x.dataset.k);loadWorks(true)});const cl=$("#chips .clear");if(cl)cl.onclick=e=>{e.preventDefault();c.forEach(([k])=>clr(k));loadWorks(true)}}
 function clr(k){if(k=="line"){st.line="";$$("#lineList li").forEach(x=>x.classList.toggle("on",!x.dataset.l))}else if(k=="s"){st.s="";$$("#stateSeg button").forEach(x=>x.classList.toggle("on",!x.dataset.s))}else $("#"+k).value=""}
@@ -53,21 +56,21 @@ async function loadWorks(reset){if(LOADING&&!reset)return;const seq=++SEQ;LOADIN
   bindThumbs()}catch(e){toast("作品列表没加载出来，请稍后刷新",1)}finally{if(seq==SEQ)LOADING=false}}
 function bindThumbs(){$$(".thumb img:not([data-b])").forEach(im=>{im.dataset.b=1;const f=()=>{im.classList.add("ld");im.previousElementSibling?.remove()};im.complete&&im.naturalWidth?f():im.onload=f;im.onerror=()=>im.previousElementSibling?.classList.remove("skel")})}
 new IntersectionObserver(es=>{if(es[0].isIntersecting&&ITEMS.length&&ITEMS.length<TOTAL&&!$("#tab-lib").hidden)loadWorks(false)},{rootMargin:"600px"}).observe($("#sentinel"));
-const gridClick=e=>{const p=e.target.closest("[data-publish-work]");if(p){e.stopPropagation();openQuickPublish(p.dataset.publishWork);return}const d=e.target.closest("[data-del]");if(d){e.stopPropagation();delWork(d.dataset.del);return}const c=e.target.closest(".cardv[data-w]");if(c)openWork(c.dataset.w)};$("#grid").onclick=gridClick;$("#readyGrid").onclick=gridClick;
+const gridClick=e=>{const rv=e.target.closest("[data-review-work]");if(rv){e.stopPropagation();openQuickReview(rv.dataset.reviewWork);return}const p=e.target.closest("[data-publish-work]");if(p){e.stopPropagation();openQuickPublish(p.dataset.publishWork);return}const d=e.target.closest("[data-del]");if(d){e.stopPropagation();delWork(d.dataset.del);return}const c=e.target.closest(".cardv[data-w]");if(c)openWork(c.dataset.w)};$("#grid").onclick=gridClick;$("#readyGrid").onclick=gridClick;
 function styleTag(i){const unk=!i.video_type||i.style_name=="未识别";return unk?"":`<span class="sty-tag">${esc(i.video_type_name)} · ${esc(i.style_name)}</span>`}
-function cardH(w){const l=lineOf(w.line);return`<div class="cardv ${w.portrait?"pt":""}" data-w="${w.work_id}"><div class="thumb">${w.thumb_url?`<div class="skel"></div><img loading="lazy" decoding="async" src="${w.thumb_url}" alt="">`:`<div class="ph">制作中…</div>`}
+function cardH(w){const l=lineOf(w.line);return`<div class="cardv ${w.portrait?"pt":""}" data-w="${w.work_id}"><div class="thumb">${w.thumb_url?`<div class="skel"></div><img loading="lazy" decoding="async" src="${w.thumb_url}" alt="${esc(w.work_title)}封面">`:`<div class="ph">${w.state=="making"?"正在制作":"暂无封面"}</div>`}
 <button class="cdel" data-del="${w.work_id}" title="删除（移到废纸篓）" aria-label="删除作品">删除</button><span class="st s-${w.state}">${w.state_name}</span>${w.featured?`<span class="feat">★ 精选</span>`:""}${w.duration?`<span class="dur">${fmtD(w.duration)} · ${w.portrait?"竖屏":"横屏"}</span>`:""}</div>
-<div class="info"><div class="t" title="${esc(w.work_title)}">${esc(w.work_title)}</div><div class="d"><span class="ln" style="--c:${l.color}">${esc(l.name)}</span>${styleTag(w)}<span>${w.date}</span></div>${w.state=="making"&&w.stage?`<div class="stage">⏳ ${esc(w.stage)}</div>`:""}${w.id&&!["making","failed"].includes(w.state)&&!w.archived?`<div class="card-actions"><button class="btn card-publish" data-publish-work="${w.work_id}">发布到抖音 / 视频号 / 小红书 ↗</button></div>`:""}${w.state=="failed"?`<div class="failline">✗ ${esc(w.error||w.stage||"制作失败")}</div>`:""}${w.state=="confirm"&&(w.stage||"").startsWith("已退回")?`<div class="stage">↩ ${esc(w.stage)}</div>`:""}</div></div>`}
+<div class="info"><div class="t" title="${esc(w.work_title)}">${esc(w.work_title)}</div><div class="d"><span class="ln" style="--c:${l.color}">${esc(l.name)}</span>${w.source_tool?`<span class="src-tag" title="${esc(w.source_reason||"")}">${esc(w.source_tool)}</span>`:""}${styleTag(w)}<span>${w.date}</span></div>${w.state=="making"&&w.stage?`<div class="stage">⏳ ${esc(w.stage)}</div>`:""}${w.id&&!["making","failed"].includes(w.state)&&!w.archived?`<div class="card-actions">${w.state=="confirm"?`<button class="btn card-review" data-review-work="${w.work_id}">审核成片 →</button>`:`<button class="btn card-publish" data-publish-work="${w.work_id}">${w.state=="published"?"查看发布 / 再次发布":"准备发布 →"}</button>`}</div>`:""}${w.state=="failed"?`<div class="failline">✗ ${esc(w.error||w.stage||"制作失败")}</div>`:""}${w.state=="confirm"&&(w.stage||"").startsWith("已退回")?`<div class="stage">↩ ${esc(w.stage)}</div>`:""}</div></div>`}
 let qt;$("#q").oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>loadWorks(true),250)};
-["#tagSel","#df","#dt","#styleSel","#aspect","#sort"].forEach(s=>$(s).onchange=()=>loadWorks(true));
+["#tagSel","#df","#dt","#styleSel","#sourceSel","#aspect","#sort"].forEach(s=>$(s).onchange=()=>loadWorks(true));
 $$("#stateSeg button").forEach(b=>b.onclick=()=>setState(b.dataset.s));
-$("#moreBtn").onclick=()=>{$("#morePanel").hidden=!$("#morePanel").hidden};
+$("#moreBtn").onclick=()=>{$("#morePanel").hidden=!$("#morePanel").hidden;$("#moreBtn").setAttribute("aria-expanded",String(!$("#morePanel").hidden))};
 let refreshingSite=false;
 async function refreshSite(){
  if(refreshingSite)return;refreshingSite=true;
  const buttons=[$("#topRefresh"),$("#rescan")],labels=buttons.map(b=>b.textContent);
  buttons.forEach(b=>{b.disabled=true;b.textContent="刷新中…";b.setAttribute("aria-busy","true")});
- try{await api("/api/rescan",{method:"POST"});await loadStats();await loadTodo();
+ try{await api("/api/rescan",{method:"POST"});await loadStats();await loadTodo();await loadSources();
  if(!$("#tab-lib").hidden)await loadWorks(true);
  if(!$("#tab-gen").hidden){lastJobsView="";await loadJobs()}
  if(!$("#tab-pub").hidden){await loadPubStatus(true);await loadReady();await loadPubs()}
@@ -77,7 +80,7 @@ async function refreshSite(){
 $("#rescan").onclick=refreshSite;$("#topRefresh").onclick=refreshSite;
 /* 详情：左播放，右编辑 */
 function styleInfoHTML(P){if(!P)return"还没有识别出风格，可以在上方手动选择";return`<b>${esc(P.name)}</b> · ${esc(P.description)}<span class="adm"><br>源项目：<span class="path">${esc(P.source_project)}</span><br>渲染方法：${esc(P.render_method)}</span>`}
-async function openWork(wid,vid){let r;try{r=await api("/api/work/"+wid)}catch(e){toast("作品没打开："+e.message,1);return}
+async function openWork(wid,vid){if(!wid||wid==="undefined")return false;let r;try{r=await api("/api/work/"+wid)}catch(e){toast("作品没打开："+e.message,1);return false}
  const w=r.work,vs=r.versions,i=vs.find(v=>v.id==vid)||vs.find(v=>v.is_selected)||vs[0];
  if(!i){$("#mbody").innerHTML=`<div class="making"><h3>${esc(w.work_title)}</h3><span class="st s-making inl">制作中</span><p>当前阶段：<b>${esc(w.stage||"排队中")}</b></p>
   ${w.check_errors.length?`<div class="errs"><b>核对没通过：</b><ul>${w.check_errors.map(e=>`<li>${esc(e)}</li>`).join("")}</ul></div>`:""}${w.error?`<div class="errs">${esc(w.error)}</div>`:""}
@@ -85,7 +88,7 @@ async function openWork(wid,vid){let r;try{r=await api("/api/work/"+wid)}catch(e
   if($("#wRetry"))$("#wRetry").onclick=e=>busy(e.target,"排队中",async()=>{try{await api(`/api/jobs/${w.job_id}/retry`,{method:"POST"});toast("已重新排队");$("#mclose").onclick();loadStats();loadWorks(true)}catch(err){toast("没排上："+err.message,1)}});$("#modal").hidden=false;return}
  const reload=async(x)=>{loadStats();if(!$("#tab-lib").hidden)loadWorks(true);if(!$("#tab-pub").hidden)loadReady();openWork(wid,x||i.id)};
  const upd=async(b,msg)=>{try{await api("/api/work/"+wid,J(b));toast(msg);return true}catch(e){toast("没保存上："+e.message,1)}};
- $("#mbody").innerHTML=`<div class="preview-toolbar"><div><b>${esc(w.work_title)}</b><span>${vs.length>1?"正在预览一个版本 · 共 "+vs.length+" 个版本":"视频预览"}</span></div><div class="preview-actions"><button type="button" class="primary" id="previewPublish">发布到抖音 / 视频号 / 小红书</button><button type="button" class="btn danger" id="previewDelete">${vs.length>1?"删除当前版本":"删除这条视频"}</button></div></div><div class="detail"><div class="dl"><video src="/media/${i.id}" controls autoplay preload="metadata" class="${i.portrait?"pt":""}"></video>
+ $("#mbody").innerHTML=`<div class="preview-toolbar"><div><b>${esc(w.work_title)}</b><span>${vs.length>1?"正在预览一个版本 · 共 "+vs.length+" 个版本":"视频预览"}</span></div><div class="preview-actions"><button type="button" class="primary" id="previewPublish">${w.state=="confirm"?"审核成片 →":"准备发布 →"}</button><button type="button" class="btn danger" id="previewDelete">${vs.length>1?"删除当前版本":"删除这条视频"}</button></div></div><div class="detail"><div class="dl"><video src="/media/${i.id}" controls autoplay preload="metadata" class="${i.portrait?"pt":""}"></video>
   <div class="vers"><h4>版本（${vs.length}）</h4>${vs.map(v=>`<div class="ver ${v.id==i.id?"on":""}" data-v="${v.id}"><img loading="lazy" src="/thumb/${v.id}"><div><b>${esc(v.title)}</b><span>${v.date}${v.duration?" · "+fmtD(v.duration):""}</span>
   <span>${v.version_label?`<i class="vt">${esc(v.version_label)}</i>`:""}${v.is_latest?`<i class="vt">最新</i>`:""}${v.is_selected?`<i class="vt sel">已选定</i>`:""}${v.really_published?`<i class="vt">已发布</i>`:""}</span><span class="path adm">${esc(v.path)}</span></div>${vs.length>1?`<button class="vdel" data-vdel="${v.id}" title="只删这个版本">删除此版本</button>`:""}</div>`).join("")}</div></div>
  <div class="dr"><div class="row" style="margin-top:0"><span class="st s-${w.state} inl">${w.state_name}</span>${w.featured?`<span class="feat inl">★ 精选</span>`:""}${w.archived?`<span class="dim">已归档</span>`:""}<span class="dim">${esc(lineOf(w.line).name)}</span></div>
@@ -104,13 +107,14 @@ async function openWork(wid,vid){let r;try{r=await api("/api/work/"+wid)}catch(e
    <button class="btn danger" id="wDel">删除作品</button>
    <button class="btn ghostsm" id="wArc">${w.archived?"从归档恢复":"归档（废片）"}</button></div>
   <div class="sec"><h4>修改意见</h4><div class="revision-recipient">${w.producer_bot?`接收方：${esc(w.producer_bot)}`:w.responsible_bot?`修改负责人：${esc(w.responsible_bot)}（按类型分配，出品方待核实）`:"先登记出品方，才能分发给对应机器人"}</div><textarea id="wRev" rows="2" placeholder="例如：标题更口语一点；第 3 段配音放慢；封面换成竖版大字"></textarea><div class="row"><button class="btn" id="wRevGo">${w.producer_bot?"提交给出品方":w.responsible_bot?"提交给修改负责人":"保存修改意见"}</button><span class="dim">保存后显示领取状态，不代表机器人已开始处理</span><div id="revisionStatus" class="dim"></div></div></div>
-  <div class="sec"><h4>类型 · 风格</h4><div class="row" style="margin-top:0"><select id="mType"><option value="">未识别</option>${STY.types.map(t=>`<option value="${t.id}" ${t.id==i.video_type?"selected":""}>${esc(t.name)}</option>`).join("")}</select><select id="mStyle"></select><button class="btn" id="mStySave">保存</button></div><div class="styinfo" id="mStyInfo"></div></div>
+  <div class="sec"><h4>类型 · 风格 · 来源工具</h4><div class="row" style="margin-top:0"><select id="mType"><option value="">未识别</option>${STY.types.map(t=>`<option value="${t.id}" ${t.id==i.video_type?"selected":""}>${esc(t.name)}</option>`).join("")}</select><select id="mStyle"></select><button class="btn" id="mStySave">保存</button></div><div class="styinfo" id="mStyInfo"></div>
+  <div class="row" style="margin-top:8px"><select id="mSourceTool">${["",...(window.__SOURCE_PRESETS||[]).map(p=>p.name),w.source_tool||""].filter((v,idx,arr)=>arr.indexOf(v)===idx).map(v=>`<option value="${esc(v)}" ${v===(w.source_tool||"")?"selected":""}>${esc(v||"自动识别来源")}</option>`).join("")}</select><label class="dim" style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" id="mSourceLearn" checked>记住规则</label><button class="btn" id="mSourceSave">改来源</button></div><div class="dim" style="font-size:12px;margin-top:4px">当前判定：<b>${esc(w.source_tool||"未归类来源")}</b> · ${esc(w.source_reason||"")}</div></div>
   <div class="sec" id="mAltSec"><h4>换个风格再做一版</h4><div class="row" style="margin:0 0 10px"><input id="mTopic" style="flex:1" value="${esc(w.work_title)}" placeholder="一句话说明主题"></div><div class="altgrid" id="mAlt"></div></div>
   <div class="sec"><h4>审核与发布记录</h4><div id="wHist" class="dim">读取中…</div></div>
   </div></div><div id="mPubForm"></div>`;
  $("#previewDelete").onclick=()=>delWork(wid,vs.length>1?i.id:undefined);
  loadHist(wid);if($("#wRevw"))$("#wRevw").onclick=()=>openReview(w,vs,i);
- $("#modal").hidden=false;
+ $("#modal").hidden=false;$(".mbox").scrollTop=0;
  $$(".ver").forEach(v=>v.onclick=e=>{if(e.target.closest("[data-vdel]"))return;openWork(wid,v.dataset.v)});
  $$("[data-vdel]").forEach(b=>b.onclick=e=>{e.stopPropagation();delWork(wid,b.dataset.vdel)});$("#wDel").onclick=()=>delWork(wid);
  $("#wSave").onclick=e=>busy(e.target,"保存中",async()=>{if(await upd({title:$("#wTitle").value,description:$("#wDesc").value,topics:$("#wTopics").value.split(/[,，\s]+/)},"文案已保存"))reload()});
@@ -121,12 +125,15 @@ async function openWork(wid,vid){let r;try{r=await api("/api/work/"+wid)}catch(e
  $("#editProducer").onclick=()=>{$("#producerEditor").hidden=!$("#producerEditor").hidden};
  const producerSelect=$("#producerInput"),producerSave=$("#saveProducer");producerSave.disabled=true;
  api("/api/producers").then(r=>{if(!producerSelect.isConnected)return;const current=i.producer_bot||w.producer_bot||"";const names=[...new Set(r.bots.map(b=>b.name))];producerSelect.innerHTML='<option value="">请选择制作机器人</option>'+names.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join("");producerSelect.value=current;producerSelect.disabled=false;producerSave.disabled=!producerSelect.value;producerSelect.onchange=()=>producerSave.disabled=!producerSelect.value}).catch(()=>{if(producerSelect.isConnected){producerSelect.innerHTML='<option value="">加载失败，请关闭预览后重试</option>';toast("机器人列表加载失败，请重新打开预览",1)}});
- $("#saveProducer").onclick=e=>busy(e.target,"保存中",async()=>{try{await api(`/api/work/${wid}`,J({producer_bot:$("#producerInput").value}));toast("已登记出品方，未领取的修改任务已定向分配");await openWork(wid,i.id)}catch(err){toast(err.message,1)}});
+ $("#saveProducer").onclick=e=>busy(e.target,"保存中",async()=>{try{await api(`/api/work/${wid}`,J({producer_bot:$("#producerInput").value}));toast("归属已保存，未领取的修改任务已定向分配");await openWork(wid,i.id);if(!$("#tab-lib").hidden)await loadWorks(true)}catch(err){toast(err.message,1)}});
  $("#wRevGo").onclick=e=>busy(e.target,"保存中",async()=>{const t=$("#wRev").value.trim();if(!t){toast("先写一句要改什么",1);return}
   try{const j=await api(`/api/work/${wid}/revise`,J({text:t,version_id:i.id}));$("#wRev").value="";$("#revisionStatus").textContent=j.target_bot?`已进入${j.target_bot}的修改队列，等待领取`:"意见已保存：尚未指定机器人，请先登记出品方";toast(j.target_bot?"修改意见已排队，等待出品方领取":"意见已保存，待登记出品方");receipt();loadTodo()}catch(err){toast("没发出去："+err.message,1)}});
  b("#wOk",{state:"ready"},"已确认成片，进入「待发布」");b("#wBack",{state:"confirm"},"已退回待确认");b("#wSel",{selected_version_id:i.id},"已选定这个版本，卡片默认显示它");
+ $("#mSourceSave").onclick=e=>busy(e.target,"保存中",async()=>{const tool=$("#mSourceTool").value,rem=$("#mSourceLearn").checked;if(await upd({source_tool:tool,remember_source:rem},tool?"来源已更新并记住规则":"已切回自动识别")){await loadSources();reload()}});
  b("#wFeat",{featured:!w.featured},w.featured?"已取消精选":"已标为精选");b("#wArc",{archived:!w.archived},w.archived?"已从归档恢复":"已归档，原文件不受影响");
  const preparePub=async()=>{
+  if(w.state==="confirm"){openReview(w,vs,i);return}
+  if(w.archived){toast("请先从归档恢复作品",1);return}
   const changed={title:$("#wTitle").value,description:$("#wDesc").value,topics:$("#wTopics").value.split(/[,，\s]+/).filter(Boolean)};
   if(changed.title!==w.work_title||changed.description!==w.description||JSON.stringify(changed.topics)!==JSON.stringify(w.topics)){
    await api("/api/work/"+wid,J(changed));w.work_title=changed.title;w.description=changed.description;w.topics=changed.topics;
@@ -142,6 +149,7 @@ async function openWork(wid,vid){let r;try{r=await api("/api/work/"+wid)}catch(e
    if(!await ask(`用「<b>${esc(p.name)}</b>」重新做一版？<br><span class="dim">主题：${esc(topic)} · 会加入生成队列，原片不受影响</span>`))return;
    try{await api("/api/rerender",J({video_id:i.id,video_type:$("#mType").value,style_id:a.dataset.s,prompt:topic}));toast(`已开始生成：${p.name}`);loadTodo()}catch(e){toast("没加进去："+e.message,1)}})};
  $("#mType").onchange=fillStyles;$("#mStyle").onchange=()=>{showInfo();fillAlt()};fillStyles();
+ $("#wPub").hidden=w.state==="confirm";
  $("#mStySave").onclick=e=>busy(e.target,"保存中",async()=>{try{await api("/api/videos/"+i.id,J({status:i.status,tags:i.tags,note:i.note,video_type:$("#mType").value,style_id:$("#mStyle").value}));toast("类型·风格已保存");reload()}catch(err){toast("没保存上："+err.message,1)}})}
 $("#mclose").onclick=()=>{$("#modal").hidden=true;$("#mbody").innerHTML=""};
 $("#modal").onclick=e=>{if(e.target.id=="modal")$("#mclose").onclick()};
@@ -164,14 +172,14 @@ async function openPubForm(i){let f;try{f=await api("/api/publish/prefill/"+i.id
  $("#pGo").onclick=e=>busy(e.target,"提交中",async()=>{const plats=$$(".plat input:checked").map(x=>x.value);if(!plats.length){toast("请至少选一个平台",1);return}
   try{const r=await api("/api/publish",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({video_id:i.id,platforms:plats,title:$("#pTitle").value,short_title:$("#pShort").value,desc:$("#pDesc").value,topics:$("#pTopics").value.split(/[,，\s]+/),cover:$("#pCover").value,cover_h:f.cover_h,ai_declare:$("#pAI").checked,account:($("#pAcct")||{}).value||f.account})});
   toast(`已加入发布队列（${r.items.length} 个平台），等待确认后发布`);loadPubs()}catch(err){toast("没加进去："+err.message,1)}});
- loadTodo();$("#mPubForm").scrollIntoView({behavior:"smooth"})}
+ loadTodo();$(".dr").insertBefore($("#mPubForm"),$(".dr .producer-box"));$(".mbox").scrollTo({top:0,behavior:"smooth"})}
 const PST={pending:"待发出",running:"发布中",done:"已发布",failed:"没发出去"};
 const PN={douyin:"抖音",channels:"视频号",xhs:"小红书"};
 const platLabel=j=>(PN[j.platform]||j.platform)+(j.platform==="channels"&&j.account?"·"+esc(j.account):(j.platform==="xhs"?"·袁六伟":""));
 async function loadPubs(){const r=await api("/api/publish");$("#pubInfo").innerHTML=`共 ${r.items.length} 条<span class="adm"> · pub.py list / dryrun / run --approved</span>`;
  $("#pubList").innerHTML=r.items.length?r.items.map(j=>`<div class="job"><div class="h"><span class="pill ${j.status}">${PST[j.status]}</span><b>${platLabel(j)}</b><span class="publish-time">${esc(j.created_at.replace("T"," ").slice(0,16))}</span></div>
  <div class="p">${esc(j.title||j.short_title)}</div>${j.result_url?`<a href="${esc(j.result_url)}" target="_blank">查看作品</a>`:""}<div class="dim adm">${esc(j.video_path)}${j.last_dryrun?" · 演练："+esc(j.last_dryrun.tail):""}${j.error?" · "+esc(j.error):""}</div></div>`).join(""):`<div class="empty">发布队列是空的</div>`}
-setInterval(()=>{if(location.hash=="#pub")loadPubs()},5000);
+
 
 /* 参考视频 */
 const fmtDur=s=>isFinite(s)?`${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,"0")}`:"--:--";
@@ -255,7 +263,7 @@ $("#jobForm").onsubmit=e=>{e.preventDefault();const f=e.target;busy($("#jobGo"),
 const JST={pending:"排队中",running:"制作中",done:"已交付",failed:"没做成"};const fileUrl=p=>"/file?path="+encodeURIComponent(p);
 let lastJobsView="";
 async function loadJobs(){const r=await api("/api/jobs");const signature=JSON.stringify(r.items);if(signature===lastJobsView)return;lastJobsView=signature;const c={};r.items.forEach(j=>c[j.status]=(c[j.status]||0)+1);
- $("#jobsInfo").textContent=`共 ${r.items.length} 条 · `+Object.entries(JST).map(([k,v])=>`${v} ${c[k]||0}`).join(" · ");
+ $("#jobsInfo").title="这里按制作任务计数，包含同一作品的修改任务；顶部按待制作作品计数";$("#jobsInfo").textContent=`共 ${r.items.length} 项任务（含修改） · `+Object.entries(JST).map(([k,v])=>`${v} ${c[k]||0}`).join(" · ");
  $("#jobList").innerHTML=r.items.length?r.items.map(j=>{const{T,P}=presetOf(j.video_type,j.style_id);const nm=j.style_id=="custom"?"自定义风格":(P?P.name:"");
   return`<div class="job"><div class="h"><span class="pill ${j.status}">${JST[j.status]||j.status}</span><b>${esc(lineOf(j.line).name)}</b><span class="publish-time">${esc(j.created_at.replace("T"," ").slice(0,16))}</span></div>
  <div class="p">${esc(j.topic||j.prompt)}</div>${(j.ref_videos||[]).length||(j.ref_video_urls||[]).length?`<div class="dim" style="margin:4px 0">参考视频 ${(j.ref_videos||[]).length+(j.ref_video_urls||[]).length} 条${(j.ref_video_urls||[]).length?" · 含链接":""}</div>`:""}${nm?`<div class="jstyle">${P&&!P.custom?`<img src="/stylethumb/${P.id}">`:""}<div>${esc(T?T.name:"")} · <b>${esc(nm)}</b>${j.style_custom_text?`<div>${esc(j.style_custom_text)}</div>`:""}</div></div>`:""}
@@ -277,7 +285,7 @@ async function loadHist(wid){try{const r=await api(`/api/work/${wid}/history`);c
   return `<li><span>${esc(e.created_at.replace("T"," ").slice(0,16))}</span> <b>${esc(e.label||EVN[e.kind])}</b> ${e.kind=="review"&&v.reason?"· "+esc(v.reason):""}${pn?" · "+esc(pn):""}${v.url?` · <a href="${esc(v.url)}" target="_blank">作品链接</a>`:""}</li>`});
   const pj=r.publish_jobs.map(j=>`<li><span>${esc(j.created_at.replace("T"," ").slice(0,16))}</span> 发布队列 · ${PN[j.platform]||j.platform} · <b>${PST[j.status]}</b>${j.last_dryrun?` · 演练${(j.last_dryrun.fails||[]).length||j.last_dryrun.code?"未通过":"通过"}`:""}</li>`);
   $("#wHist").innerHTML=ev.length||pj.length?`<ul class="hist">${ev.join("")}${pj.join("")}</ul>`:"还没有记录"}catch(e){$("#wHist").textContent="记录没读出来"}}
-function openReview(w,vs,cur){const others=vs.filter(v=>v.id!=cur.id);let B=others[0];
+function openReview(w,vs,cur,compareId){const others=vs.filter(v=>v.id!=cur.id);let B=others.find(v=>v.id===compareId)||others[0];
  const pane=(v,tag)=>`<div class="cmp"><div class="dim">${tag} · ${esc(v.version_label||v.title)} · ${v.date}${v.duration?" · "+fmtD(v.duration):""}${v.is_latest?" · 最新":""}</div><video src="/media/${v.id}" controls preload="metadata"></video><label class="pick"><input type="radio" name="rvPick" value="${v.id}" ${v.id==cur.id?"checked":""}> 用这个版本</label></div>`;
  $("#mPubForm").innerHTML=`<div class="sec review"><h4>审核成片</h4>
   ${B?`<div class="cmpwrap">${pane(cur,"A")}${pane(B,"B")}</div>${others.length>1?`<div class="row"><span class="dim">B 换成</span><select id="rvB">${others.map(v=>`<option value="${v.id}">${esc(v.version_label||v.title)} · ${v.date}</option>`).join("")}</select></div>`:""}`:`<div class="dim">只有一个版本，确认画面没问题即可。</div>`}
@@ -285,24 +293,26 @@ function openReview(w,vs,cur){const others=vs.filter(v=>v.id!=cur.id);let B=othe
   <div class="row"><button class="primary" id="rvOk">确认成片 → 待发布</button></div>
   <label class="fl">要退回修改？写一句原因（Grokbot 会照着改）<textarea id="rvReason" rows="2" placeholder="例如：第 2 段字幕和配音对不上；封面字太小"></textarea></label>
   <div class="row"><button class="btn" id="rvBack">退回修改</button></div></div>`;
- if($("#rvB"))$("#rvB").onchange=e=>{B=vs.find(v=>v.id==e.target.value);openReview(w,vs,cur);$("#rvB").value=B.id};
+ if($("#rvB"))$("#rvB").onchange=e=>{B=vs.find(v=>v.id==e.target.value);openReview(w,vs,cur,B.id);$("#rvB").value=B.id};
  $("#rvOk").onclick=e=>busy(e.target,"提交中",async()=>{const checks=$$(".rvc:checked").map(x=>x.value);if(checks.length<4&&!await ask(`还有 ${4-checks.length} 项没勾，确定要确认成片吗？`))return;
   const vid=($$('input[name=rvPick]:checked')[0]||{}).value||cur.id;
   try{await api(`/api/work/${w.work_id}/review`,J({action:"ok",version_id:vid,checks}));toast("已确认成片，进入「待发布」");loadStats();if(!$("#tab-lib").hidden)loadWorks(true);openWork(w.work_id,vid)}catch(err){toast("没确认上："+err.message,1)}});
  $("#rvBack").onclick=e=>busy(e.target,"提交中",async()=>{const r=$("#rvReason").value.trim();if(!r){toast("退回请写一句原因",1);$("#rvReason").focus();return}
   try{await api(`/api/work/${w.work_id}/review`,J({action:"back",reason:r}));toast("已退回，修改任务已发给 Grokbot");loadStats();loadWorks(true);openWork(w.work_id,cur.id)}catch(err){toast("没退回上："+err.message,1)}});
- $("#mPubForm").scrollIntoView({behavior:"smooth"})}
+ $(".dr").insertBefore($("#mPubForm"),$(".dr .producer-box"));$(".mbox").scrollTo({top:0,behavior:"smooth"})}
 /* ===== Phase 3：发布流程（选平台 → 确认封面文案 → 确认） ===== */
 let PSTAT=null;async function loadPubStatus(force){if(!PSTAT||force)PSTAT=await api("/api/publish_status");return PSTAT}
-function renderPubBar(S){const el=$("#pubBar");if(!el)return;el.innerHTML=S.platforms.map(p=>`<div class="pbx ${p.ok?"ok":"bad"}"><b>${p.name}</b> ${p.ok?"登录正常":"不可用"}<span>今日已发 ${S.today[p.id]||0}/${S.limit[p.id]||10}</span>${p.ok?"":`<i>${esc(p.reason)}</i>`}</div>`).join("")+`<button class="btn sm" id="pRe">重新检测</button>`;
- $("#pRe").onclick=e=>busy(e.target,"检测中",async()=>{renderPubBar(await loadPubStatus(true));toast("已重新检测登录状态")})}
+function platformProblem(reason){return /NEED_SCAN|扫码|登录/.test(reason||"")?"登录已失效，请重新扫码登录":"平台暂不可用，请查看详情并重新检测"}
+function renderPubBar(S){const el=$("#pubBar");if(!el)return;el.innerHTML=S.platforms.map(p=>`<div class="pbx ${p.ok?"ok":"bad"}"><div class="platform-heading"><b>${esc(p.name)}</b><span class="platform-status">${p.ok?"登录正常":"需要处理"}</span></div><span>今日已发 ${S.today[p.id]||0}/${S.limit[p.id]||10}</span>${p.ok?"":`<p class="platform-problem">${platformProblem(p.reason)}</p><details class="publish-diagnostics"><summary>查看处理详情</summary><p>${esc(p.reason)}</p></details>`}</div>`).join("")+`<button class="btn sm" id="pRe">重新检测</button>`;
+ $("#pRe").onclick=e=>busy(e.target,"检测中",async()=>{try{renderPubBar(await loadPubStatus(true));toast("已重新检测登录状态")}catch(err){toast("检测失败，请稍后再试",1)}})}
 const cnt=(s,n)=>`<span class="cnt ${[...s].length>n?"over":""}">${[...s].length}/${n}</span>`;
-async function openQuickPublish(wid){await openWork(wid);$("#previewPublish")?.click()}
+async function openQuickPublish(wid){if(await openWork(wid)===false)return;$("#previewPublish")?.click()}
+async function openQuickReview(wid){if(await openWork(wid)===false)return;$("#wRevw")?.click()}
 async function openPubForm(i,w){let f,S;try{[f,S]=await Promise.all([api("/api/publish/prefill/"+i.id),loadPubStatus(true)])}catch(e){toast("发布信息没准备好："+e.message,1);return}
  w=w||{};const desc=w.description||f.desc,tops=(w.topics&&w.topics.length?w.topics:f.topics);
  $("#mPubForm").innerHTML=`<div class="sec pubwiz"><h4>发布视频</h4>
  <p class="dim">视频、标题、简介和话题已经带入。选择平台后，点击下方「确认发布」正式发出。</p>
- <div class="step"><b>发布到</b><div class="plat">${f.platforms.map(p=>{const n=S.today[p.id]||0,lim=S.limit[p.id]||10,full=n>=lim;return`<label class="${p.ok&&!full?"":"off"}"><input type="checkbox" value="${p.id}" ${p.ok&&!full?"checked":"disabled"}> ${p.name}<small>${!p.ok?"需要处理："+esc(p.reason):full?`今日已达上限 ${lim} 条`:`今日已发 ${n}/${lim}`}</small></label>`}).join("")}</div></div>
+ <div class="step"><b>发布到</b><div class="plat">${f.platforms.map(p=>{const n=S.today[p.id]||0,lim=S.limit[p.id]||10,full=n>=lim;return`<label class="${p.ok&&!full?"":"off"}"><input type="checkbox" value="${p.id}" ${p.ok&&!full?"checked":"disabled"}> ${p.name}<small>${!p.ok?platformProblem(p.reason):full?`今日已达上限 ${lim} 条`:`今日已发 ${n}/${lim}`}</small></label>`}).join("")}</div></div>
  <div class="step"><div class="pfields">
  <label class="fl">标题（抖音≤30 / 小红书≤20） <span id="cT"></span><input id="pTitle" value="${esc(f.title)}"></label>
  <label class="fl">视频号短标题 <span id="cS"></span><input id="pShort" value="${esc(f.short_title)}"></label>
@@ -330,7 +340,8 @@ async function openPubForm(i,w){let f,S;try{[f,S]=await Promise.all([api("/api/p
 }
 async function loadReady(){const r=await api("/api/works?state=ready,exported&limit=200");$("#readyInfo").textContent=`${r.total} 部`;renderPubBar(await loadPubStatus());
  $("#readyGrid").innerHTML=r.items.map(cardH).join("")||`<div class="empty">还没有待发布的作品 · 在作品里审核「确认成片」后会出现在这里</div>`;bindThumbs()}
-async function loadPubs(){const r=await api("/api/publish");$("#pubInfo").innerHTML=`${r.items.length} 条记录`;
+let lastPubsView="";
+async function loadPubs(){const r=await api("/api/publish");const signature=JSON.stringify(r.items);if(signature===lastPubsView)return;lastPubsView=signature;const opened=new Set($$("#pubList .job:has(details[open])").map(e=>e.dataset.p));$("#pubInfo").innerHTML=`${r.items.length} 条记录`;
  $("#pubList").innerHTML=r.items.length?r.items.map(j=>{const d=j.last_dryrun,dok=d&&!(d.fails||[]).length&&!d.code;const txt=`${j.title}\n\n${j.desc||""} ${(j.topics||[]).map(t=>"#"+t).join(" ")}`;
   return`<div class="job" data-p="${j.id}"><div class="h"><span class="pill ${j.status}">${PST[j.status]}</span><b>${platLabel(j)}</b>${j.exported?'<span class="pill exp">已导出</span>':""}<span class="publish-time">${esc(j.created_at.replace("T"," ").slice(0,16))}</span></div>
  <div class="p">${esc(j.title||j.short_title||"未命名作品")}</div>
@@ -340,6 +351,7 @@ async function loadPubs(){const r=await api("/api/publish");$("#pubInfo").innerH
   ${j.status!="done"?`<a class="btn sm" href="/download/${j.video_id}" data-exp="${j.id}" data-w="${j.work_id||""}" data-pl="${j.platform}" data-what="video">下载视频</a><a class="btn sm" href="/api/publish/${j.id}/cover" data-exp="${j.id}" data-w="${j.work_id||""}" data-pl="${j.platform}" data-what="cover">下载封面</a><button class="btn sm" data-copy="${esc(txt)}" data-exp="${j.id}" data-w="${j.work_id||""}" data-pl="${j.platform}" data-what="text">复制文案</button>`:""}
   ${j.status=="failed"?`<button class="btn sm" data-rt="${j.id}">重试</button>`:""}
   ${["pending","failed"].includes(j.status)?`<button class="primary sm" data-run="${j.id}" ${j.needs_verification?"disabled":""}>${j.needs_verification?"请先核对平台结果":j.approved_at&&j.status=="pending"?"等待发布中":"确认发布"}</button>`:""}${j.status=="running"?`<span class="stage">正在上传 / 等待平台确认…</span>`:""}</div></div>`}).join(""):`<div class="empty">发布队列是空的</div>`;
+ $$("#pubList .job").forEach(e=>{if(opened.has(e.dataset.p))e.querySelector("details").open=true});
  $$("#pubList [data-run]").forEach(b=>b.onclick=()=>busy(b,"提交中",async()=>{try{await api(`/api/publish/${b.dataset.run}/run`,J({approved:true}));toast("已开始正式发布");loadPubs()}catch(e){toast(e.message,1)}}));
  $$("#pubList [data-dry]").forEach(b=>b.onclick=()=>busy(b,"演练中",async()=>{await api(`/api/publish/${b.dataset.dry}/dryrun`,{method:"POST"});toast("开始演练：只填表、截图，不会发出");setTimeout(loadPubs,800)}));
  $$("#pubList [data-rt]").forEach(b=>b.onclick=()=>busy(b,"重试中",async()=>{await api(`/api/publish/${b.dataset.rt}/retry`,{method:"POST"});toast("已重新排队");loadPubs()}));
@@ -360,9 +372,9 @@ async function delWork(wid,vid){let p;try{p=await api(`/api/work/${wid}/delete_p
 
 /* ===== 幕布英雄区：实时数据总览（必须保留，见 docs/设计规范.md） ===== */
 function renderHero(T){const el=$("#hstats");if(!el)return;const tot=Math.max(1,T.works);
- const items=[["works","作品",T.works,""],["making","制作中",T.making,"making"],["confirm","待确认",T.confirm,"confirm"],["ready","待发布",T.ready,"ready"],["published","已发布",T.published,"published"],...(T.failed?[["failed","失败",T.failed,"failed"]]:[])];
+ const items=[["works","作品",T.works,""],["making","待制作作品",T.making,"making"],["confirm","待确认",T.confirm,"confirm"],["ready","待发布",T.ready,"ready"],["published","已发布",T.published,"published"],...(T.failed?[["failed","失败",T.failed,"failed"]]:[])];
  el.innerHTML=items.map(([k,n,v,s])=>`<a class="hs hs-${k}" data-s="${s}" title="查看${n}"><b>${v}</b><span>${n}</span><i style="--p:${k=="works"?100:Math.round(v/tot*100)}%"></i></a>`).join("")+
-  `<div class="hsep"></div><div class="hs sm"><b>${T.week_new??0}</b><span>本周新增</span></div><div class="hs sm"><b>${T.today_pub??0}</b><span>今日发布</span></div>`;
+  `<div class="hsep"></div><div class="hs sm"><b>${T.week_new??0}</b><span title="最近7天首次入库记录，包含合并前的同题记录">近7天入库记录</span></div><div class="hs sm"><b>${T.today_pub??0}</b><span>今日发布</span></div>`;
  el.querySelectorAll("a.hs").forEach(a=>a.onclick=()=>{const s=a.dataset.s;if(s=="making"){location.hash="#gen";return}if(s=="ready"){location.hash="#pub";return}if(location.hash.startsWith("#gen")||location.hash=="#pub")location.hash="#lib";setState(s)});
  if(STATS&&CFG){const L=CFG.lines.filter(l=>STATS.lines[l.id]);const sum=L.reduce((a,l)=>a+STATS.lines[l.id].final,0)||1;const n=CFG.lines.filter(l=>l.id!="other").length;
   $("#edition").textContent=`${["零","一","二","三","四","五","六","七","八","九","十"][n]||n}条产线 · 作品总览`;
